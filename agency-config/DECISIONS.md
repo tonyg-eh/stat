@@ -36,6 +36,7 @@ Settled in the design session of 2026-12-15. Terms are defined in [GLOSSARY.md](
 - Agency and account rules reach a developer only through a repo's `apm.yml`. Org policy doesn't govern global installs, and global copies would duplicate the repo's.
 - TA consumer's pilot lives on its `poc-apm` branch, with targets `claude` and `cursor`. Cursor doesn't read `.claude/rules/`, which we confirmed.
 - APM adds `apm_modules/` to `.gitignore` on every install, and this can't be turned off.
+- Rule files APM writes into a repo aren't committed: each developer's install creates them. Rules specific to one repo, like TA consumer's `ui-css-guardrails.mdc`, stay committed.
 
 ## Open
 
