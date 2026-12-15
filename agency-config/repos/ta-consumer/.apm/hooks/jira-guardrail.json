@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp__.*[Aa]tlassian.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./scripts/jira-guardrail.py",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

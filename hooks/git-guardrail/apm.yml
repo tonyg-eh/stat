@@ -1,3 +1,0 @@
-name: git-guardrail
-version: 1.0.0
-description: Asks the user before an agent runs any git command that is not read-only, whatever a skill instructs.

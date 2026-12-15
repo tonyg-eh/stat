@@ -1,0 +1,6 @@
+name: ta-consumer
+version: 0.1.0
+description: Rules that fit the agency and Travel Alberta layers to the TA consumer repo.
+# The Jira hook reads Claude Code's hook input only.
+targets:
+  - claude

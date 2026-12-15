@@ -1,0 +1,7 @@
+name: git-guardrail
+version: 0.1.0
+description: Agents run only read-only git commands without the user's approval, whatever a skill instructs.
+# The hook reads Claude Code's hook input only. Cursor can import Claude hooks
+# itself, and APM refuses to deploy a hook to both claude and cursor.
+targets:
+  - claude

@@ -1,0 +1,6 @@
+name: travel-ab
+version: 0.1.0
+description: Rules for all Travel Alberta work. Promoting any of them to the agency layer requires the team's approval.
+dependencies:
+  apm:
+    - /Users/TonyGrimes/Documents/stat/agency-config/agency/git-guardrail
