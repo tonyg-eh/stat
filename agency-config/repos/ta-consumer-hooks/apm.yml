@@ -1,0 +1,6 @@
+name: ta-consumer-hooks
+version: 0.1.0
+description: Hook that asks the user before an agent writes to Jira from TA consumer.
+# Claude only, for the same reason as git-guardrail-hook.
+targets:
+  - claude

@@ -1,0 +1,8 @@
+name: git-guardrail-hook
+version: 0.1.0
+description: Hook that asks the user before an agent runs a git write, a GitHub write or a committing release command.
+# The hook reads Claude Code's hook input only, and APM refuses to deploy one
+# hook to both claude and cursor. This limit applies to the whole package,
+# which is why the rule text lives in git-guardrail.
+targets:
+  - claude
