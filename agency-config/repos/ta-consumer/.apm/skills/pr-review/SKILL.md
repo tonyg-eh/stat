@@ -1,6 +1,7 @@
 ---
 name: pr-review
-description: Review a TA consumer PR against its ticket and record the findings in _ai-kb/pr-reviews/.
+description: Review a TA consumer PR against its ticket and record the findings in _ai-kb/pr-reviews/. Check out the PR's branch and pull first.
+argument-hint: "[ticket-id] [base branch] [extra context, e.g. Dev Q&A]"
 disable-model-invocation: true
 ---
 
