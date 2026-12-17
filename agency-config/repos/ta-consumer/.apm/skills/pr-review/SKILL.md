@@ -15,7 +15,7 @@ The user gives a ticket ID, then optionally a base branch and extra context such
 
 - **Branch**: the checked-out branch. If its name lacks the ticket ID, ask which branch to review.
 - **Base**: `main` unless the user names another.
-- **Sync**: compare `git rev-parse HEAD` with `git ls-remote origin <branch>`. If they differ, ask the Reviewer to pull, and wait.
+- **Sync**: compare `git rev-parse HEAD` with `git ls-remote origin <branch>`. If they differ, ask the Reviewer to pull, and wait. Then run `git fetch origin <base>`, so the comparison in step 4 uses the current base.
 - **Ticket**: read it from Jira, comments included. If Jira is unreachable, ask the Reviewer to paste the requirements.
 - **Type**: `bug-fix` or `feature`, from the ticket.
 - **Earlier rounds**: read any record for this ticket in `_ai-kb/pr-reviews/`.
@@ -40,7 +40,7 @@ Done when every requirement in the ticket and its comments has a mark.
 
 Turn each concern into a hypothesis, then sort it into a Finding or an Observation using the rules below. Run the **falsifier** of every candidate Finding before listing it.
 
-Run the repo's lint and type-check scripts on the branch. An error is new if the base doesn't have it. List every new error under Observations, on bug-fix PRs too. These don't count toward the cap of 5.
+Run `node <this skill's folder>/scripts/compare.mjs check <scratch folder> origin/<base>` for the lint, type and format errors the branch adds. It compares with the commit where the branch left the base, and counts ESLint errors the repo suppresses on both sides. To compare behaviour, `compare.mjs serve` with the same arguments runs the branch on port 5291 and the base on 5292; run it in the background and stop it when done. List every new error under Observations, on bug-fix PRs too. These don't count toward the cap of 5.
 
 Done when every Finding has a falsifier result, or the reason it couldn't be run, and every new lint or type error is listed.
 
