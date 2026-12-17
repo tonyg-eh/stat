@@ -91,6 +91,26 @@ CASES = [  # (expected, command, cwd)
     ("ask", f"GIT_DIR={REAL}/.git git init {BASE}/x", REAL),
     ("ask", "cd $UNSET/main && git add .", REAL),
     ("ask", f"git worktree add {BASE}/wt", REAL),
+    # D. A plain fetch passes. Forms that can change local branches, tags,
+    # history depth or config, or run a program, ask.
+    ("pass", "git fetch", REAL), ("pass", "git fetch origin", REAL),
+    ("pass", "git fetch origin main", REAL), ("pass", "git fetch -q origin feature/tac-1 main", REAL),
+    ("pass", "git fetch --all --tags", REAL), ("pass", f"git -C {REAL} fetch origin main", TEMP_REPO),
+    ("pass", "git fetch origin main 2>&1 | tail -3", REAL),
+    ("ask", "git fetch origin main:main", REAL), ("ask", "git fetch origin +main:main", REAL),
+    ("ask", "git fetch origin +main", REAL), ("ask", "git fetch . HEAD~3:main", REAL),
+    ("ask", "git fetch --force origin main", REAL), ("ask", "git fetch -qf origin main", REAL),
+    ("ask", "git fetch --forc origin main", REAL), ("ask", "git fetch --prune origin", REAL),
+    ("ask", "git fetch -P origin", REAL), ("ask", "git fetch --depth 1 origin main", REAL),
+    ("ask", "git fetch --update-head-ok origin main", REAL), ("ask", "git fetch --stdin origin", REAL),
+    ("ask", "git fetch --refmap=x origin main", REAL), ("ask", "git fetch --upload-pack=x origin", REAL),
+    ("ask", "git fetch 'ext::sh -c x' main", REAL), ("ask", "git fetch origin $REF", REAL),
+    ("ask", "git fetch origin main{,:main}", REAL), ("ask", "echo main:main | xargs git fetch origin", REAL),
+    ("ask", "git -c remote.origin.fetch=+refs/heads/*:refs/heads/* fetch origin", REAL),
+    ("ask", "git --config-env=remote.origin.fetch=X fetch origin", REAL),
+    ("ask", "git --exec-path=/x fetch origin", REAL),
+    ("ask", "GIT_SSH_COMMAND=x git fetch origin", REAL), ("ask", "git fetch origin main && git merge origin/main", REAL),
+    ("ask", "git pull origin main", REAL),
 ]
 
 

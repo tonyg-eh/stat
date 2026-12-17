@@ -13,6 +13,9 @@ directory, so a worktree, --git-dir or GIT_DIR pointing at a real repo still
 asks. `git init` and `git clone` are judged by the folder they create, so they
 run freely into a temp folder from anywhere.
 
+A plain `git fetch` runs freely too, since it only updates the copies of remote
+branches. Fetches that could change local branches, tags or history ask.
+
 Commands inside loops, conditionals and groups are checked like any other.
 Read-only is an allowlist, so unknown subcommands and aliases (`git ci`) ask.
 So does anything the hook can't work out, such as a path in a variable. The
@@ -77,6 +80,17 @@ ARCHIVE_OPTIONS = (
      *(f"-{level}" for level in range(10))},
     {"--format", "--prefix", "--mtime"},
 )
+# Leaves out options that can overwrite or delete refs (--force, --prune,
+# --refmap), cut history short (--depth) or run a program (--upload-pack).
+FETCH_OPTIONS = (
+    {"-q", "--quiet", "-v", "--verbose", "--progress", "--no-progress",
+     "--all", "-t", "--tags", "-n", "--no-tags", "--no-prune", "--dry-run",
+     "-4", "--ipv4", "-6", "--ipv6"},
+    set(),
+)
+# A remote or branch name. A refspec such as `main:main` or `+main` can rewrite
+# a local branch, and a URL can name a program to run.
+FETCH_NAME = re.compile(r"\w[\w./-]*")
 INIT_OPTIONS = (
     {"-q", "--quiet", "--bare", "--shared"},
     {"-b", "--initial-branch", "--template", "--separate-git-dir",
@@ -226,9 +240,20 @@ def git_is_read_only(sub, args):
     return False
 
 
+def is_plain_fetch(args, options, env):
+    """Whether a fetch leaves local branches, tags and history alone. Settings
+    given with the command could change what it writes or runs, so they don't
+    count as plain."""
+    if options["overrides"] or env != dict(os.environ):
+        return False
+    parsed = split_options(args, FETCH_OPTIONS)
+    return parsed is not None and all(map(FETCH_NAME.fullmatch, parsed[0]))
+
+
 def parse_git(args):
     """Split git's arguments into (subcommand, its args, global options)."""
-    options = {"-C": [], "--git-dir": None, "--work-tree": None}
+    options = {"-C": [], "--git-dir": None, "--work-tree": None,
+               "overrides": False}
     index = 0
     while index < len(args) and args[index].startswith("-"):
         name, equals, value = args[index].partition("=")
@@ -244,6 +269,8 @@ def parse_git(args):
                 options["-C"].append(value)
             elif name in options:
                 options[name] = value
+            elif name in {"-c", "--config-env", "--exec-path"}:
+                options["overrides"] = True
         index += 1
     if index >= len(args):
         return "help", [], options
@@ -311,6 +338,8 @@ def stays_in_temp(sub, args, workdir, options, env):
 def git_finding(args, cwd, env):
     sub, sub_args, options = parse_git(args)
     if git_is_read_only(sub, sub_args):
+        return None
+    if sub == "fetch" and is_plain_fetch(sub_args, options, env):
         return None
     workdir = cwd
     for path in options["-C"]:
