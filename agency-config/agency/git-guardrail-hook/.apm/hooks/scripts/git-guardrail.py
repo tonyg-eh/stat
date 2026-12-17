@@ -10,9 +10,13 @@ the user explicitly requests, and the user approves those at the prompt.
 Exception: git writes other than push run freely in repos whose data lives in
 a temp folder, where agents keep scratch work. The repo is located by its git
 directory, so a worktree, --git-dir or GIT_DIR pointing at a real repo still
-asks.
+asks. `git init` and `git clone` are judged by the folder they create, so they
+run freely into a temp folder from anywhere.
 
+Commands inside loops, conditionals and groups are checked like any other.
 Read-only is an allowlist, so unknown subcommands and aliases (`git ci`) ask.
+So does anything the hook can't work out, such as a path in a variable. The
+one exception is `cd $VAR` where the same command set VAR to a plain value.
 This is a guard against instruction conflicts, not a sandbox: git run from a
 script file or built with `eval "$(...)"` is not inspected.
 """
@@ -29,6 +33,7 @@ READ_ONLY = {
     "status", "diff", "log", "show", "grep", "blame", "annotate",
     "ls-files", "ls-tree", "ls-remote", "rev-parse", "rev-list", "describe",
     "shortlog", "cat-file", "show-ref", "for-each-ref", "merge-base",
+    "merge-tree",  # Can add unreferenced objects, which change nothing visible.
     "name-rev", "whatchanged", "count-objects", "check-ignore", "var",
     "help", "version",
 }
@@ -55,6 +60,50 @@ READ_ONLY_ACTIONS = {
 }
 
 CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
+CONFIG_KEY = re.compile(r"[A-Za-z0-9-]+\.[\w./:@-]+")
+
+# Options each command is known to take, as (flags, options with a value). Any
+# other option makes the command ask, because git accepts shortened names
+# (`--outp` for `--output`) and an unknown option may take a value.
+CONFIG_OPTIONS = (
+    {"--global", "--system", "--local", "--worktree", "--show-origin",
+     "--show-scope", "-z", "--null", "--name-only", "--includes",
+     "--no-includes", "--bool", "--int", "--bool-or-int", "--bool-or-str",
+     "--path", "--expiry-date"},
+    {"-f", "--file", "--blob", "--type"},
+)
+ARCHIVE_OPTIONS = (
+    {"-l", "--list", "-v", "--verbose", "--worktree-attributes",
+     *(f"-{level}" for level in range(10))},
+    {"--format", "--prefix", "--mtime"},
+)
+INIT_OPTIONS = (
+    {"-q", "--quiet", "--bare", "--shared"},
+    {"-b", "--initial-branch", "--template", "--separate-git-dir",
+     "--object-format", "--ref-format"},
+)
+CLONE_OPTIONS = (
+    {"-v", "--verbose", "-q", "--quiet", "--progress", "--no-progress", "-n",
+     "--no-checkout", "--checkout", "--bare", "--mirror", "-l", "--local",
+     "--no-local", "--no-hardlinks", "-s", "--shared", "--recurse-submodules",
+     "--recursive", "--dissociate", "--single-branch", "--no-single-branch",
+     "--tags", "--no-tags", "--shallow-submodules", "--no-shallow-submodules",
+     "--remote-submodules", "--no-remote-submodules", "--sparse",
+     "--reject-shallow", "--no-reject-shallow", "--also-filter-submodules",
+     "-4", "--ipv4", "-6", "--ipv6"},
+    {"-j", "--jobs", "--template", "--reference", "--reference-if-able", "-o",
+     "--origin", "-b", "--branch", "--revision", "-u", "--upload-pack",
+     "--depth", "--shallow-since", "--shallow-exclude", "--separate-git-dir",
+     "--ref-format", "-c", "--config", "--server-option", "--filter",
+     "--bundle-uri"},
+)
+WORKTREE_ADD_OPTIONS = (
+    {"-f", "--force", "-d", "--detach", "--checkout", "--no-checkout",
+     "--lock", "--orphan", "-q", "--quiet", "--track", "--no-track",
+     "--guess-remote", "--no-guess-remote", "--relative-paths",
+     "--no-relative-paths"},
+    {"-b", "-B", "--reason"},
+)
 
 # Writes that stay inside the repo, allowed in temp folders. Push leaves the
 # machine, and an unknown subcommand may be an alias for anything, so both ask.
@@ -77,12 +126,26 @@ GH_API_WRITE_FLAGS = {"-f", "-F", "--field", "--raw-field", "--input"}
 
 WRAPPERS = {"sudo", "env", "command", "exec", "time", "nohup", "nice",
             "xargs", "builtin"}
+# Shell words that can come before a program in the same segment.
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{",
+            "coproc", "function"}
+# Words that open a block, whose contents may run any number of times or never.
+BLOCK_ENDS = {"if": "fi", "while": "done", "until": "done", "for": "done",
+              "select": "done", "case": "esac", "{": "}"}
 # Shells and eval run their quoted arguments as commands, so those are inspected too.
 SHELLS = {"sh", "bash", "zsh", "dash", "fish", "eval"}
 RUNNERS = {"npx", "bunx"}
 
-SEGMENT_BREAK = re.compile(r"&&|\|\||[;|&\n()`]|\$\(")
+SEGMENT_BREAK = re.compile(r"(&&|\|\||[;|&\n()`]|\$\()")
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+# An unquoted redirection with its target. Quoted text is matched first, as
+# group 1, so that a ">" inside it is kept.
+REDIRECTION = re.compile(
+    r"""("[^"]*"|'[^']*'|\\.)|(?:(?<!\S)\d+)?[<>]+\s*(?:"[^"]*"|'[^']*'|[^\s<>"'])*""")
+VARIABLE = re.compile(r"\$(?:(\w+)|\{(\w+)\})")
+PLAIN_VALUE = re.compile(r"[\w./@%+:,-]+")
+# A variable named without "$", as in `read S`, `unset S` or `declare S=x`.
+VARIABLE_NAME = re.compile(r"([A-Za-z_]\w*)(?:\+?=|\[|$)")
 # A subcommand built at run time, e.g. git $(echo commit) or git "$SUB".
 DYNAMIC_SUBCOMMAND = re.compile(r"(?:^|[\s;&|(])git(?:\s+-\S+)*\s+[\"']?[$`]")
 
@@ -93,23 +156,69 @@ TEMP_ROOTS = {
 }
 
 
+def is_dynamic(text):
+    """Whether the shell fills in part of this text at run time."""
+    return "$" in text or "`" in text
+
+
 def resolve(base, path):
-    return os.path.realpath(os.path.join(base, os.path.expanduser(path)))
+    """Absolute path, or None if it can't be known. A base of None is unknown."""
+    path = os.path.expanduser(path)
+    if is_dynamic(path) or (base is None and not os.path.isabs(path)):
+        return None
+    return os.path.realpath(os.path.join(base or "/", path))
 
 
 def in_temp(path):
-    return any(path == root or path.startswith(root + os.sep) for root in TEMP_ROOTS)
+    return path is not None and any(
+        path == root or path.startswith(root + os.sep) for root in TEMP_ROOTS)
 
 
 def positional(args):
     return [arg for arg in args if not arg.startswith("-")]
 
 
+def split_options(args, known):
+    """Split args into (positional args, {option: value}), or None if an option
+    isn't one of the known ones."""
+    flags, value_options = known
+    words, values = [], {}
+    rest = iter(args)
+    for arg in rest:
+        if arg == "--":
+            words.extend(rest)
+        elif arg.startswith("--"):
+            name, equals, value = arg.partition("=")
+            if name in value_options:
+                values[name] = value if equals else next(rest, "")
+            elif name not in flags:
+                return None
+        elif arg.startswith("-") and arg != "-":
+            # Short options can be joined, with a value last: -qb main, -j4.
+            for position, letter in enumerate(arg[1:], start=2):
+                name = "-" + letter
+                if name in value_options:
+                    values[name] = arg[position:] or next(rest, "")
+                    break
+                if name not in flags:
+                    return None
+        else:
+            words.append(arg)
+    return words, values
+
+
 def git_is_read_only(sub, args):
     if sub in READ_ONLY or (sub == "reflog" and not args):
         return True
     if sub == "config":
-        return any(arg in CONFIG_READS for arg in args)
+        if any(arg in CONFIG_READS for arg in args):
+            return True
+        # A key alone reads its value; a key and a value writes.
+        parsed = split_options(args, CONFIG_OPTIONS)
+        return bool(parsed and len(parsed[0]) == 1 and CONFIG_KEY.fullmatch(parsed[0][0]))
+    if sub == "archive":
+        return (split_options(args, ARCHIVE_OPTIONS) is not None
+                and not any(map(is_dynamic, args)))
     if sub in READ_ONLY_ACTIONS and args and args[0] in READ_ONLY_ACTIONS[sub]:
         return True
     if sub in LISTING:
@@ -143,10 +252,12 @@ def parse_git(args):
 
 def git_common_dir(workdir, env):
     """Absolute path of the repository data a command in workdir would use."""
+    if workdir is None:
+        return None
     try:
         result = subprocess.run(
             ["git", "-C", workdir, "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            capture_output=True, text=True, timeout=5, env={**os.environ, **env},
+            capture_output=True, text=True, timeout=5, env=env,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -156,16 +267,27 @@ def git_common_dir(workdir, env):
 
 
 def destinations(sub, args, workdir):
-    """Folders a command creates outside the current repo."""
-    paths = positional(args)
+    """Folders a command creates outside the current repo. None stands for one
+    that can't be known."""
     if sub == "init":
-        return [resolve(workdir, paths[0])] if paths else []
-    if sub == "clone" and paths:
-        target = paths[1] if len(paths) > 1 else re.sub(r"\.git$", "", paths[0].rstrip("/").rsplit("/", 1)[-1])
-        return [resolve(workdir, target)]
-    if sub == "worktree" and paths[:1] == ["add"] and len(paths) > 1:
-        return [resolve(workdir, paths[1])]
-    return []
+        parsed = split_options(args, INIT_OPTIONS)
+    elif sub == "clone":
+        parsed = split_options(args, CLONE_OPTIONS)
+    elif sub == "worktree" and args[:1] == ["add"]:
+        parsed = split_options(args[1:], WORKTREE_ADD_OPTIONS)
+    else:
+        return []
+    if parsed is None or len(parsed[0]) > 2:
+        return [None]
+    words, values = parsed
+    if sub == "clone":
+        source = words[0] if words else ""
+        targets = words[1:] or [re.sub(r"\.git$", "", source.rstrip("/").rsplit("/", 1)[-1])]
+    else:
+        targets = words[:1]
+    if "--separate-git-dir" in values:
+        targets = targets + [values["--separate-git-dir"]]
+    return [resolve(workdir, target) for target in targets]
 
 
 def stays_in_temp(sub, args, workdir, options, env):
@@ -174,13 +296,16 @@ def stays_in_temp(sub, args, workdir, options, env):
     work_tree = options["--work-tree"] or env.get("GIT_WORK_TREE")
     if work_tree and not in_temp(resolve(workdir, work_tree)):
         return False
-    if not all(in_temp(path) for path in destinations(sub, args, workdir)):
+    created = destinations(sub, args, workdir)
+    if not all(in_temp(path) for path in created):
         return False
     git_dir = options["--git-dir"] or env.get("GIT_DIR")
     if git_dir:
         return in_temp(resolve(workdir, git_dir))
-    repo = git_common_dir(workdir, env)
-    return in_temp(repo if repo else workdir)
+    # init and clone leave the current repo alone when they name a folder. That
+    # folder may already hold a repo, so its data is located too.
+    written = created if created and sub in {"init", "clone"} else [workdir]
+    return all(in_temp(git_common_dir(path, env) or path) for path in written)
 
 
 def git_finding(args, cwd, env):
@@ -238,48 +363,114 @@ def release_finding(program, args):
 
 
 def program_index(tokens):
-    """Index of the program a segment runs, past VAR=value and wrappers like sudo."""
+    """Index of the program a segment runs, past VAR=value, wrappers like sudo
+    and shell keywords like `do`."""
     index = 0
-    while index < len(tokens) and (ASSIGNMENT.match(tokens[index]) or tokens[index] in WRAPPERS):
-        index += 1
+    while index < len(tokens) and (ASSIGNMENT.match(tokens[index])
+                                   or tokens[index] in WRAPPERS | KEYWORDS):
+        index += 2 if tokens[index] == "function" else 1
     return index
+
+
+def expand(text, variables):
+    """Fill in known variables, leaving the rest as written."""
+    return VARIABLE.sub(lambda m: variables.get(m[1] or m[2], m[0]), text)
+
+
+def is_plain_code(text):
+    """Whether what follows text is code, not part of a quote or heredoc."""
+    try:
+        shlex.split(text, comments=True)
+    except ValueError:
+        return False
+    return "<<" not in text
 
 
 def findings(command, cwd):
     """Yield a description of each command that needs the user's approval."""
+    command = command.replace("\\\n", "")  # Line continuations.
     if DYNAMIC_SUBCOMMAND.search(command):
         yield "a git subcommand built at run time"
-    for segment in SEGMENT_BREAK.split(command):
+    cwds = {cwd}  # Every folder the command may be in; None is an unknown one.
+    variables = {}  # Those certain to hold a plain value.
+    blocks = []  # What closes each open block or parenthesis.
+    before = ""
+    parts = SEGMENT_BREAK.split(command) + [""]
+    for position in range(0, len(parts), 2):
+        segment, after = parts[position:position + 2]
+        segment = REDIRECTION.sub(lambda m: m[1] or " ", segment)
+        if after == "$(" or (after == "`" and "`" not in blocks):
+            segment += "$("  # Keep a sign that the arguments are incomplete.
         try:
             tokens = shlex.split(segment, comments=True)
         except ValueError:
             tokens = segment.split()
         index = program_index(tokens)
+        for token in tokens[:index + 1]:
+            if token in BLOCK_ENDS:
+                blocks.append(BLOCK_ENDS[token])
+            elif blocks and token == blocks[-1]:
+                blocks.pop()
+        assignments = dict(m.groups() for m in map(ASSIGNMENT.match, tokens[:index]) if m)
+
         if index >= len(tokens):
-            continue
-        env = dict(match.groups() for match in map(ASSIGNMENT.match, tokens[:index]) if match)
-        program = tokens[index].rsplit("/", 1)[-1]
-        args = tokens[index + 1:]
-        if program in {"cd", "pushd"}:
-            target = args[0] if args else "~"
-            if target != "-":
-                cwd = resolve(cwd, target)
-        elif program == "git":
-            found = git_finding(args, cwd, env)
-            if found:
-                yield found
-        elif program == "gh":
-            found = gh_finding(args)
-            if found:
-                yield found
-        elif program in SHELLS:
-            for token in args:
-                if any(name in token for name in ("git", "gh ", "version", "lerna")):
-                    yield from findings(token, cwd)
+            certain = (not blocks and before in {"", ";", "\n"}
+                       and after in {"", ";", "\n", "&&"}
+                       and all(map(ASSIGNMENT.match, tokens))
+                       and is_plain_code("".join(parts[:position])))
+            for name, value in assignments.items():
+                variables.pop(name, None)
+                value = expand(value, variables)
+                if certain and PLAIN_VALUE.fullmatch(value):
+                    variables[name] = value
         else:
-            found = release_finding(program, args)
-            if found:
-                yield found
+            program = tokens[index].rsplit("/", 1)[-1]
+            args = tokens[index + 1:]
+            if "xargs" in tokens[:index]:
+                args.append("$@")  # xargs adds arguments of its own.
+            for match in map(VARIABLE_NAME.match, tokens[index:]):
+                if match:
+                    variables.pop(match[1], None)
+            if program in {".", "source"}:
+                variables.clear()
+
+            if program in {"cd", "pushd", "popd"}:
+                if program == "popd" or "-" in args:
+                    moved = {None}
+                else:
+                    target = expand((positional(args) or ["~"])[0], variables)
+                    moved = {resolve(folder, target) for folder in cwds}
+                # A cd in a block may not run, so the old folders stay possible.
+                in_block = any(end not in {")", "`"} for end in blocks)
+                cwds = cwds | moved if in_block else moved
+                if len(cwds) > 8:
+                    cwds = {None}
+            elif program == "git":
+                env = {**os.environ, **assignments}
+                yield from filter(None, (git_finding(args, folder, env) for folder in cwds))
+            elif program == "gh":
+                found = gh_finding(args)
+                if found:
+                    yield found
+            elif program in SHELLS:
+                for token in args:
+                    if any(name in token for name in ("git", "gh ", "version", "lerna")):
+                        for folder in cwds:
+                            yield from findings(token, folder)
+            else:
+                found = release_finding(program, args)
+                if found:
+                    yield found
+
+        if after in {"(", "$("}:
+            blocks.append(")")
+        elif after == "`" and "`" not in blocks:
+            blocks.append("`")
+        elif after and blocks and after == blocks[-1]:
+            blocks.pop()
+        # A newline straight after an operator continues the same list.
+        if tokens or after != "\n" or before not in {"&&", "||", "|"}:
+            before = after
 
 
 def main():

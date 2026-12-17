@@ -65,6 +65,32 @@ CASES = [  # (expected, command, cwd)
     ("ask", "pnpm exec lerna version", REAL),
     ("pass", "npm version", REAL), ("pass", "npm install", REAL), ("pass", "npm run build", REAL),
     ("pass", "pnpm test", REAL),
+    # A. Shell keywords before git: writes ask.
+    ("ask", "for f in a; do git commit -m x; done", REAL),  # red
+    ("ask", "if true; then git push; fi", REAL),  # red
+    ("ask", "if git push; then echo ok; fi", REAL),  # red
+    ("ask", "while git pull; do :; done", REAL),  # red
+    ("ask", "! git push", REAL),  # red
+    ("ask", "{ git push; }", REAL),  # red
+    # B. Read-only commands pass.
+    ("pass", "git merge-tree --write-tree HEAD main", REAL),  # red
+    ("pass", f"git archive HEAD | tar x -C {BASE}", REAL),  # red
+    ("ask", "git archive -o out.tar HEAD", REAL),
+    ("ask", "git archive --output=out.tar HEAD", REAL),
+    ("ask", "git archive --remote=origin HEAD", REAL),
+    ("pass", "git config user.name", REAL),  # red
+    ("pass", "git config --global user.name", REAL),  # red
+    ("ask", "git config --unset user.name", REAL),
+    ("ask", "git config --edit", REAL),
+    # C. New repos in a temp folder pass, even when run from a real repo.
+    ("pass", f"git init {BASE}/x", REAL),  # red
+    ("pass", f"git clone . {BASE}/y", REAL),  # red
+    ("pass", f"git clone --depth 1 . {BASE}/y", REAL),  # red
+    ("pass", f"S={BASE}/z; mkdir -p $S; cd $S && git init && git add .", REAL),  # red
+    ("ask", "git clone . ../y", REAL),
+    ("ask", f"GIT_DIR={REAL}/.git git init {BASE}/x", REAL),
+    ("ask", "cd $UNSET/main && git add .", REAL),
+    ("ask", f"git worktree add {BASE}/wt", REAL),
 ]
 
 
