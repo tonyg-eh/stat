@@ -2,7 +2,7 @@
 /**
  * Compare a branch with the commit where it left its base, using unpacked copies so the checkout's files stay untouched.
  *
- *   compare.mjs check <workdir> [base] [head]   list lint, type and format errors the base doesn't have
+ *   compare.mjs check <workdir> [base] [head]   list lint and type errors the base doesn't have
  *   compare.mjs serve <workdir> [base] [head]   run both dev servers until stopped, with playwright-core installed in <workdir>
  *
  * base defaults to origin/main, head to HEAD. Only committed work is compared.
@@ -85,16 +85,6 @@ const CHECKS = {
     return [...result.stdout.matchAll(/^\d+ ERROR "(.*?)" (\d+):\d+ (.*)$/gm)].map(
       ([, file, line, message]) => ({ key: `${file} ${message}`, text: `${file}:${line} ${message}` })
     );
-  },
-  prettier(dir) {
-    const result = run(dir, 'prettier', ['--list-different', '.']);
-    // Files it can't parse go to stderr with exit code 2, the same code as a real crash.
-    const unparsed = [...result.stderr.matchAll(/^\[error\] (\S.*?): (.+)$/gm)]
-      .filter(([, file]) => existsSync(join(dir, file)))
-      .map(([, file, message]) => ({ key: `${file} unparsed`, text: `${file} ${message}` }));
-    if (result.status > 1 && !unparsed.length) crashed('prettier', result);
-    const unformatted = result.stdout.split('\n').filter(Boolean);
-    return [...unformatted.map((file) => ({ key: file, text: file })), ...unparsed];
   },
 };
 

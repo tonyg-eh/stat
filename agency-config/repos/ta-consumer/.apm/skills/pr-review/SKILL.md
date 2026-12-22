@@ -40,7 +40,7 @@ Done when every requirement in the ticket and its comments has a mark.
 
 Turn each concern into a hypothesis, then sort it into a Finding or an Observation using the rules below. Run the **falsifier** of every candidate Finding before listing it.
 
-Run `node <this skill's folder>/scripts/compare.mjs check <scratch folder> origin/<base>` for the lint, type and format errors the branch adds. It compares with the commit where the branch left the base, and counts ESLint errors the repo suppresses on both sides. To compare behaviour, `compare.mjs serve` with the same arguments runs the branch on port 5291 and the base on 5292; run it in the background and stop it when done. List every new error under Observations, on bug-fix PRs too. These don't count toward the cap of 5.
+Run `node <this skill's folder>/scripts/compare.mjs check <scratch folder> origin/<base>` for the lint and type errors the branch adds. It compares with the commit where the branch left the base, and counts ESLint errors the repo suppresses on both sides. To compare behaviour, `compare.mjs serve` with the same arguments runs the branch on port 5291 and the base on 5292; run it in the background and stop it when done. List every new error under Observations, on bug-fix PRs too. These don't count toward the cap of 5.
 
 Done when every Finding has a falsifier result, or the reason it couldn't be run, and every new lint or type error is listed.
 
